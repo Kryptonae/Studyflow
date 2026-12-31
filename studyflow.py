@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 from notes_import import IncompleteNotesError, parse_notes, remove_lecture_markers
+from notes_prompt import build_notes_prompt
 
 APP_DIR = Path(__file__).resolve().parent
 WORKSPACE = APP_DIR / "StudyFlow_Workspace"
@@ -627,12 +628,12 @@ class StudyFlowApp:
         if not transcript_path:
             messagebox.showwarning("Transcript missing", "Is video ka transcript cache nahi hai. Fetch Missing Transcripts run karo.")
             return
-        prompt = read_text(PROMPT1_FILE).strip()
-        transcript = read_text(transcript_path)
-        combined = (
-            prompt + "\n\n" + "VIDEO TITLE: " + video.get("title", "") + "\n" +
-            "VIDEO URL: " + video.get("url", video_url(video["id"])) + "\n\n" +
-            "BEGIN TRANSCRIPT\n" + transcript + "\nEND TRANSCRIPT\n"
+        combined = build_notes_prompt(
+            read_text(PROMPT1_FILE),
+            video_id=video["id"],
+            title=video.get("title", ""),
+            url=video.get("url", video_url(video["id"])),
+            transcript=read_text(transcript_path),
         )
         try:
             clipboard_copy(combined)
