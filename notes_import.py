@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-LIST_PREFIX_RE = re.compile(r"^(?: {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4})+(?=`{3}|~{3})")
+LIST_PREFIX_RE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) {1,4})+(?=`{3}|~{3})")
 MARKER_RE = re.compile(r"^ {0,3}<!--\s*studyflow:(.*?)-->\s*$", re.IGNORECASE)
 
 

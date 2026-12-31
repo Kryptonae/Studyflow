@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from notes_import import IncompleteNotesError, parse_notes, remove_lecture_markers
@@ -45,6 +47,13 @@ def test_fence_on_list_item_line(prefix):
 
 def test_leaving_a_list_item_ends_its_fence():
     assert parse_notes(f"- ```js\n  x\n\n{MARKER}").lecture_ids == (ID,)
+
+
+@pytest.mark.parametrize("unit", ["-  ", "*    ", "1.   "])
+def test_long_dividers_are_parsed_quickly(unit):
+    start = time.perf_counter()
+    assert parse_notes(f"{unit * 2000}\n{MARKER}").lecture_ids == (ID,)
+    assert time.perf_counter() - start < 2
 
 
 def test_conflicting_and_repeated_ids():
