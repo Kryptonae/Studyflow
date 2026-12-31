@@ -67,12 +67,22 @@ py -3 -m venv .venv
 1. Paste a YouTube playlist URL and click **Load / Refresh Playlist**.
 2. Click **Fetch Missing Transcripts**. Videos without accessible captions are reported in the log.
 3. Select a video, then click **1. Copy Prompt 1 + Open ChatGPT**. Paste and submit in ChatGPT.
-4. Copy ChatGPT's complete answer, return to StudyFlow and click **2. Save Notes from Clipboard**.
+4. Copy ChatGPT's complete answer, return to StudyFlow and click **2. Save Notes from Clipboard**. If the notes contain a lecture ID, StudyFlow checks it before saving (see [Lecture IDs](#lecture-ids)).
 5. Click **3. Copy Prompt 2 + Open Gemini**. Paste and submit in Gemini.
 6. Copy Gemini's complete HTML answer and click **4. Save HTML from Clipboard**.
 7. Click **5. Export PDF**.
 
 Repeat steps 3–7 for each video. The table updates after every step so you always know what is missing.
+
+## Lecture IDs
+
+Notes can end with a line such as `<!-- studyflow:Bn56WahG_t0 -->`, where the value is the YouTube video ID. StudyFlow uses it to save the notes to the right lecture:
+
+- If the ID belongs to a different lecture from the selected one, StudyFlow asks before saving to the matching lecture.
+- If there is no ID, StudyFlow asks you to confirm the selected lecture.
+- If the ID is not in the current playlist, or there are several different IDs, nothing is saved.
+
+An outer four-backtick `markdown` block is removed on import; code blocks inside the notes are kept. The bundled Prompt 1 does not ask ChatGPT for a lecture ID yet.
 
 ## Where files are saved
 
@@ -87,19 +97,23 @@ StudyFlow_Workspace/
 └── pdf/                 Exported A4 PDFs
 ```
 
-File names start with the YouTube video ID, for example `EH3vGeqeIAo_javascript-backend-roadmap.md`. The workspace is listed in `.gitignore` and is never uploaded to GitHub.
+File names start with the YouTube video ID, for example `EH3vGeqeIAo_javascript-backend-roadmap.md`. Files are matched by this ID, so they stay linked when a video title changes. The workspace is listed in `.gitignore` and is never uploaded to GitHub.
 
 ## Project structure
 
 ```text
 studyflow.py             Main Tkinter application and workflow logic
+notes_import.py          Lecture ID and Markdown wrapper parsing
 prompts/prompt1.txt      Notes-generation prompt for ChatGPT
 prompts/prompt2.txt      Handwritten-notebook HTML prompt for Gemini
 setup.bat                One-time Windows setup
 run.bat                  Windows launcher
 requirements.txt         Python dependencies
+requirements-dev.txt     Test dependencies
+tests/                   Automated tests
+STATE.md                 Milestones, known gaps and unverified areas
 docs/TUTORIAL.md         Tutorial video script and YouTube metadata
-.github/workflows/ci.yml Syntax check on every push
+.github/workflows/ci.yml Syntax check and tests on Linux and Windows
 ```
 
 ## Customizing the prompts
@@ -118,7 +132,7 @@ A complete shot-by-shot tutorial script, recording checklist, YouTube title/desc
 - [ ] Import a single video URL without creating a playlist
 - [ ] Settings dialog for prompts and output folders
 - [ ] PyInstaller build and signed Windows release
-- [ ] Automated tests for parsing, file naming and HTML validation
+- [ ] Automated tests for HTML validation and PDF export
 
 ## Limitations
 
@@ -138,7 +152,18 @@ A complete shot-by-shot tutorial script, recording checklist, YouTube title/desc
 | Transcript failed | The video may have no captions or YouTube may be rate-limiting requests. Try again later or use another video. |
 | `yt-dlp` errors | Update it with `.venv\Scripts\python.exe -m pip install -U yt-dlp`. |
 | Gemini HTML is rejected | Copy the entire response, including `<!DOCTYPE html>` and the closing `</html>` tag. |
+| A status shows **Conflict** | Two files start with the same video ID. Keep the correct one and move the other out of that folder. |
+| Playlist file damaged | Fix `playlist.json` and restart, or load the playlist URL again. The damaged file is kept as `playlist.damaged-<time>.json`. |
 | PDF has awkward page breaks | Regenerate the HTML and ask Gemini to follow the page-break rules in Prompt 2. |
+
+## Running the tests
+
+```bat
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
+
+Tests use temporary folders and never touch `StudyFlow_Workspace/`.
 
 ## Contributing
 
