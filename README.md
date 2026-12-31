@@ -82,7 +82,7 @@ Notes can end with a line such as `<!-- studyflow:Bn56WahG_t0 -->`, where the va
 - If there is no ID, StudyFlow asks you to confirm the selected lecture.
 - If the ID is not in the current playlist, or there are several different IDs, nothing is saved.
 
-An outer four-backtick `markdown` block is removed on import; code blocks inside the notes are kept. The bundled Prompt 1 asks ChatGPT for this format and fills in the ID of the selected lecture.
+An outer four-backtick `markdown` block is removed on import; code blocks inside the notes are kept. The bundled Prompt 1 asks ChatGPT for this format and fills in the ID of the selected lecture. It asks for simple English notes whatever the lecture's language is.
 
 ## Where files are saved
 
@@ -146,6 +146,7 @@ A complete shot-by-shot tutorial script, recording checklist, YouTube title/desc
 - [ ] Batch queue for processing every video in a playlist
 - [ ] Deterministic local PDF template to reduce HTML pagination issues
 - [ ] Import a single video URL without creating a playlist
+- [ ] Configurable notes language: English (current default), Hindi or Hinglish
 - [ ] Settings dialog for prompts and output folders
 - [ ] PyInstaller build and signed Windows release
 - [ ] Automated tests for HTML validation and PDF export

@@ -20,7 +20,9 @@ DEPTH
 - Leave out greetings, promotions, repetition and filler. Do not pad the notes or explain the same point twice.
 
 WRITING
-- Write in clear, simple English, even if the lecture is in Hindi or Hinglish. Keep standard technical terms.
+- Write in clear, simple English, even if the lecture is in Hindi or Hinglish. Translate those explanations into natural English by meaning, not word for word.
+- Use common words and keep standard technical terms. Explain each technical term in plain words when it first appears.
+- Keep explanations beginner-friendly without leaving out technical depth.
 - Explain what each concept is, why it matters and how it works before using it.
 - Put programming identifiers, commands and file names in inline backticks.
 
@@ -32,7 +34,7 @@ Use exactly one H1 title and H2 headings for the main sections. Follow the lectu
 4. Worked examples with code and expected output, where the topic involves code.
 5. Compact comparison tables, only where two or more things are worth comparing.
 6. Common mistakes, each with its fix.
-7. Best practices and relevant edge cases.
+7. Best practices, each with the reason it matters, and relevant edge cases.
 8. A final "Revision checklist" section with 5-10 short items in the form "- [ ] I can ...".
 Leave out a section that does not apply instead of filling it with generic advice. Always include the revision checklist.
 
