@@ -107,6 +107,15 @@ def test_prompt_to_notes_to_gemini(app, monkeypatch, dialogs, sample, newline):
     assert marker not in app.copied[1]
 
 
+def test_prompt_left_on_the_clipboard_is_not_saved_silently(app, monkeypatch, dialogs):
+    app.prepare_chatgpt()
+    monkeypatch.setattr(sf, "clipboard_paste", lambda: app.copied[0])
+    dialogs.askyesno.return_value = False
+    app.capture_notes()
+    dialogs.askyesno.assert_called_once()
+    assert list(sf.NOTES_DIR.iterdir()) == []
+
+
 def test_response_for_another_lecture_is_not_saved_to_the_selection(app, monkeypatch, dialogs):
     app.prepare_chatgpt()
     marker = re.findall(r"<!-- studyflow:.*?-->", app.copied[0])[-1]

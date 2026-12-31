@@ -57,8 +57,7 @@ RESPONSE FORMAT
 - The first line of the response is four backticks immediately followed by the word markdown. The last line is four backticks.
 - Write nothing before or after this block.
 - Inside it, use only triple-backtick fences and close every one. Never use four or more backticks inside.
-- The final line inside the block, after the revision checklist, must be this exact comment on its own line and outside any code fence:
-<!-- studyflow:{{video_id}} -->
+- The final line inside the block, after the revision checklist, must be this exact comment, alone on its line and outside any code fence: <!-- studyflow:{{video_id}} -->
 - Include that comment once. Do not change the ID or use an ID found in the transcript.
 
 The response must have this shape:
