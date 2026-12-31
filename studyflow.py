@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlparse, parse_qs
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+
+from notes_import import IncompleteNotesError, parse_notes, remove_lecture_markers
 
 APP_DIR = Path(__file__).resolve().parent
 WORKSPACE = APP_DIR / "StudyFlow_Workspace"
@@ -34,8 +38,18 @@ def read_text(path: Path) -> str:
 
 
 def write_text(path: Path, content: str) -> None:
+    """Write through a temporary file so a failed save keeps the previous file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8", newline="\n")
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".studyflow-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as temp_file:
+            temp_file.write(content)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
 
 
 def slugify(value: str, max_length: int = 70) -> str:
@@ -71,20 +85,103 @@ def path_for(folder: Path, video: dict[str, Any], extension: str) -> Path:
     return folder / f"{base_name(video)}.{extension}"
 
 
+class ArtifactConflictError(RuntimeError):
+    """The file belonging to a lecture cannot be determined safely."""
+
+
+def index_artifacts(folder: Path, extension: str, video_ids: Iterable[str]) -> dict[str, list[Path]]:
+    """Group a folder's files by lecture ID, whatever title the file name contains.
+
+    IDs are compared with the names on disk rather than through Path.exists(),
+    because YouTube IDs are case-sensitive and Windows paths are not.
+    """
+    found: dict[str, list[Path]] = {video_id: [] for video_id in video_ids}
+    lengths = {len(video_id) for video_id in found}
+    suffix = f".{extension}"
+    if not folder.is_dir():
+        return found
+    for path in sorted(folder.iterdir()):
+        if not path.name.endswith(suffix):
+            continue
+        for length in lengths:
+            video_id, rest = path.name[:length], path.name[length:]
+            if video_id in found and (rest.startswith("_") or rest == suffix):
+                found[video_id].append(path)
+    return found
+
+
+def find_artifact(folder: Path, video: dict[str, Any], extension: str) -> Path | None:
+    matches = index_artifacts(folder, extension, [video["id"]])[video["id"]]
+    if len(matches) > 1:
+        names = "\n".join(path.name for path in matches)
+        raise ArtifactConflictError(
+            f"Is lecture ki ek se zyada files mili:\n\n{names}\n\n"
+            f"Folder: {folder}\n\nJo file sahi hai use rakho, baaki ko kisi doosre folder mein move karo, phir retry karo."
+        )
+    return matches[0] if matches else None
+
+
+def artifact_target(folder: Path, video: dict[str, Any], extension: str) -> Path:
+    """Return the lecture's existing file, or a new path that is safe to create."""
+    existing = find_artifact(folder, video, extension)
+    if existing:
+        return existing
+    target = path_for(folder, video, extension)
+    if target.exists():
+        raise ArtifactConflictError(f"Ye file kisi doosre lecture ki hai, isliye replace nahi ki gayi:\n{target}")
+    return target
+
+
+class PlaylistDataError(RuntimeError):
+    """playlist.json exists but cannot be used."""
+
+
 def save_playlist(data: dict[str, Any]) -> None:
     write_text(DATA_FILE, json.dumps(data, ensure_ascii=False, indent=2))
 
 
+def validate_playlist(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict) or not isinstance(data.get("videos"), list):
+        raise PlaylistDataError("Playlist structure is invalid.")
+    seen: set[str] = set()
+    for video in data["videos"]:
+        video_id = video.get("id") if isinstance(video, dict) else None
+        if not isinstance(video_id, str) or not video_id or re.search(r'[<>:"/\\|?*\x00-\x1f]', video_id):
+            raise PlaylistDataError("A video entry has no valid ID.")
+        if not isinstance(video.get("title", ""), str):
+            raise PlaylistDataError(f"Video {video_id} has an invalid title.")
+        if video_id in seen:
+            raise PlaylistDataError(f"Video {video_id} is listed more than once.")
+        seen.add(video_id)
+    return data
+
+
 def load_playlist() -> dict[str, Any] | None:
-    if not DATA_FILE.exists():
-        return None
+    """Return the saved playlist, or None when no playlist was ever saved."""
     try:
         data = json.loads(read_text(DATA_FILE))
-        if isinstance(data, dict) and isinstance(data.get("videos"), list):
-            return data
-    except (json.JSONDecodeError, OSError):
+    except FileNotFoundError:
         return None
-    return None
+    except OSError as exc:
+        raise PlaylistDataError(f"File could not be read: {exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise PlaylistDataError(f"File is not valid JSON: {exc}") from exc
+    return validate_playlist(data)
+
+
+def back_up_playlist() -> Path:
+    content = DATA_FILE.read_bytes()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    attempt = 0
+    while True:
+        suffix = f"-{attempt}" if attempt else ""
+        backup = DATA_FILE.with_name(f"playlist.damaged-{stamp}{suffix}.json")
+        try:
+            with backup.open("xb") as backup_file:
+                backup_file.write(content)
+            return backup
+        except FileExistsError:
+            attempt += 1
 
 
 def fetch_playlist(url: str) -> dict[str, Any]:
@@ -238,8 +335,15 @@ def export_html_to_pdf(html_path: Path, pdf_path: Path) -> None:
         browser.close()
 
 
-def status_exists(folder: Path, video: dict[str, Any], extension: str) -> bool:
-    return path_for(folder, video, extension).exists()
+def reports_file_conflicts(method):
+    @functools.wraps(method)
+    def wrapper(self, *args):
+        try:
+            return method(self, *args)
+        except ArtifactConflictError as exc:
+            self._log("ERROR: " + str(exc))
+            messagebox.showerror("File conflict", str(exc))
+    return wrapper
 
 
 class StudyFlowApp:
@@ -249,10 +353,27 @@ class StudyFlowApp:
         self.root.geometry("1180x760")
         self.root.minsize(900, 600)
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
-        self.data = load_playlist() or {"title": "", "url": "", "videos": []}
+        self.data: dict[str, Any] = {"title": "", "url": "", "videos": []}
+        self.playlist_damaged = False
+        damage: PlaylistDataError | None = None
+        try:
+            self.data = load_playlist() or self.data
+        except PlaylistDataError as exc:
+            self.playlist_damaged = True
+            damage = exc
         self.busy = False
         self._build_ui()
         self.refresh_table()
+        if damage:
+            self._log(f"WARNING: playlist.json could not be loaded and was left unchanged. {damage}")
+            self.root.update()  # Draw the main window first so the warning opens above it.
+            messagebox.showwarning(
+                "Playlist file damaged",
+                f"playlist.json load nahi ho paayi:\n{damage}\n\nFile: {DATA_FILE}\n\n"
+                "File ko change nahi kiya gaya, aur aapke transcripts, notes, HTML aur PDFs safe hain. "
+                "File theek karke app restart karo, ya playlist URL dobara load karo. "
+                "Replace karne se pehle damaged file ka backup banega.",
+            )
         self.root.after(150, self._poll_events)
 
     def _build_ui(self) -> None:
@@ -353,11 +474,22 @@ class StudyFlowApp:
         selected = self.tree.selection()
         for item in self.tree.get_children():
             self.tree.delete(item)
-        for video in self.data.get("videos", []):
-            transcript = "Cached" if status_exists(TRANSCRIPTS_DIR, video, "txt") else ("Failed" if video.get("transcript_error") else "Missing")
-            notes = "Saved" if status_exists(NOTES_DIR, video, "md") else "Missing"
-            html = "Saved" if status_exists(HTML_DIR, video, "html") else "Missing"
-            pdf = "Exported" if status_exists(PDF_DIR, video, "pdf") else "Missing"
+        videos = self.data.get("videos", [])
+        ids = [video["id"] for video in videos]
+        indexes = [
+            index_artifacts(folder, extension, ids)
+            for folder, extension in ((TRANSCRIPTS_DIR, "txt"), (NOTES_DIR, "md"), (HTML_DIR, "html"), (PDF_DIR, "pdf"))
+        ]
+
+        def status(stage: int, present: str, absent: str = "Missing") -> str:
+            count = len(indexes[stage][video["id"]])
+            return "Conflict" if count > 1 else (present if count else absent)
+
+        for video in videos:
+            transcript = status(0, "Cached", "Failed" if video.get("transcript_error") else "Missing")
+            notes = status(1, "Saved")
+            html = status(2, "Saved")
+            pdf = status(3, "Exported")
             self.tree.insert("", "end", iid=video["id"], text=video.get("title", video["id"]), values=(transcript, notes, html, pdf))
         for item in selected:
             if self.tree.exists(item):
@@ -392,8 +524,8 @@ class StudyFlowApp:
                 if kind == "log":
                     self._log(str(payload))
                 elif kind == "loaded":
-                    self.data = payload
-                    save_playlist(self.data)
+                    if not self._store_playlist(payload):
+                        continue
                     self.refresh_table()
                     self._log(f"Loaded {len(self.data.get('videos', []))} video(s): {self.data.get('title', '')}")
                 elif kind == "refresh":
@@ -411,10 +543,29 @@ class StudyFlowApp:
             pass
         self.root.after(150, self._poll_events)
 
+    def _store_playlist(self, data: dict[str, Any]) -> bool:
+        try:
+            if self.playlist_damaged:
+                backup = back_up_playlist()
+                self._log(f"Damaged playlist file backed up: {backup}")
+            save_playlist(data)
+        except OSError as exc:
+            self._log(f"ERROR: Playlist was not saved; the previous file is unchanged. {exc}")
+            messagebox.showerror("Playlist not saved", f"Playlist save nahi ho paayi; purani file waise hi hai.\n\n{exc}")
+            return False
+        self.playlist_damaged = False
+        self.data = data
+        return True
+
     def load_playlist_click(self) -> None:
         url = self.url_var.get().strip()
         if not url:
             messagebox.showwarning("Playlist URL required", "YouTube playlist URL paste karo.")
+            return
+        if self.playlist_damaged and not messagebox.askyesno(
+            "Replace damaged playlist file?",
+            "Saved playlist.json damaged hai. Continue karne par pehle uska backup workspace folder mein banega, phir nayi playlist save hogi. Continue?",
+        ):
             return
         if self.data.get("videos") and url != self.data.get("url"):
             ok = messagebox.askyesno(
@@ -434,7 +585,7 @@ class StudyFlowApp:
             if old.get("transcript_error"):
                 v["transcript_error"] = old["transcript_error"]
         self.events.put(("loaded", new_data))
-        self.events.put(("log", "Playlist list save ho gayi. Ab Fetch Missing Transcripts click kar sakte ho."))
+        self.events.put(("log", "Playlist details mil gayi. Ab Fetch Missing Transcripts click kar sakte ho."))
 
     def fetch_transcripts_click(self) -> None:
         if not self.data.get("videos"):
@@ -446,16 +597,16 @@ class StudyFlowApp:
         videos = list(self.data.get("videos", []))
         cached = 0
         failed = 0
+        existing = index_artifacts(TRANSCRIPTS_DIR, "txt", [video["id"] for video in videos])
         for index, video in enumerate(videos, start=1):
-            target = path_for(TRANSCRIPTS_DIR, video, "txt")
-            if target.exists():
+            if existing[video["id"]]:
                 cached += 1
                 continue
             self.events.put(("log", f"[{index}/{len(videos)}] Transcript: {video.get('title', video['id'])}"))
             try:
                 transcript = fetch_transcript_text(video["id"])
                 header = f"TITLE: {video.get('title', '')}\nURL: {video.get('url', video_url(video['id']))}\nVIDEO ID: {video['id']}\n\n"
-                write_text(target, header + transcript + "\n")
+                write_text(artifact_target(TRANSCRIPTS_DIR, video, "txt"), header + transcript + "\n")
                 video["transcript_error"] = ""
                 self.events.put(("log", f"  Saved transcript ({len(transcript):,} characters)."))
             except Exception as exc:
@@ -467,12 +618,13 @@ class StudyFlowApp:
             time.sleep(0.35)
         self.events.put(("log", f"Transcript run finished. Already cached: {cached}; newly failed: {failed}. Videos with captions blocked/unavailable may need manual transcript download."))
 
+    @reports_file_conflicts
     def prepare_chatgpt(self) -> None:
         video = self.selected_video()
         if not video:
             return
-        transcript_path = path_for(TRANSCRIPTS_DIR, video, "txt")
-        if not transcript_path.exists():
+        transcript_path = find_artifact(TRANSCRIPTS_DIR, video, "txt")
+        if not transcript_path:
             messagebox.showwarning("Transcript missing", "Is video ka transcript cache nahi hai. Fetch Missing Transcripts run karo.")
             return
         prompt = read_text(PROMPT1_FILE).strip()
@@ -490,35 +642,84 @@ class StudyFlowApp:
         except Exception as exc:
             messagebox.showerror("Clipboard error", str(exc))
 
+    def _choose_notes_target(self, lecture_ids: tuple[str, ...]) -> dict[str, Any] | None:
+        """Resolve which lecture copied notes belong to, or None to cancel."""
+        if len(lecture_ids) > 1:
+            messagebox.showerror(
+                "Conflicting lecture IDs",
+                "Copied notes mein ek se zyada lecture IDs hain:\n" + "\n".join(lecture_ids) +
+                "\n\nKuch save nahi hua. Sirf ek lecture ke notes copy karke retry karo.",
+            )
+            return None
+        if not lecture_ids:
+            selected = self.selected_video()
+            if selected and messagebox.askyesno(
+                "No lecture ID found",
+                f"Copied notes mein lecture ID nahi hai. Kya ye notes isi lecture ke hain?\n\n{selected.get('title', selected['id'])}",
+            ):
+                return selected
+            return None
+
+        tagged = next((v for v in self.data.get("videos", []) if v["id"] == lecture_ids[0]), None)
+        if tagged is None:
+            messagebox.showerror(
+                "Unknown lecture ID",
+                f"Notes ki lecture ID current playlist mein nahi hai: {lecture_ids[0] or '(empty)'}\n\n"
+                "Kuch save nahi hua. Sahi playlist load karo, ya notes mein ID check karo.",
+            )
+            return None
+        selected = self.selected_video_silent()
+        if selected and selected["id"] == tagged["id"]:
+            return tagged
+        selected_title = selected.get("title", selected["id"]) if selected else "(none)"
+        if messagebox.askyesno(
+            "Notes belong to another lecture",
+            f"Ye notes is lecture ke hain:\n{tagged.get('title', tagged['id'])}\n\n"
+            f"Selected lecture:\n{selected_title}\n\nNotes ko unke sahi lecture mein save karein?",
+        ):
+            return tagged
+        return None
+
+    @reports_file_conflicts
     def capture_notes(self) -> None:
-        video = self.selected_video()
-        if not video:
-            return
         try:
-            notes = clipboard_paste().strip()
+            parsed = parse_notes(clipboard_paste())
+            notes = parsed.markdown
             if len(notes) < 80:
                 messagebox.showwarning("Clipboard looks short", "Clipboard text bahut chhota hai. ChatGPT ka poora notes output copy karo, phir retry karo.")
                 return
-            target = path_for(NOTES_DIR, video, "md")
-            if target.exists() and not messagebox.askyesno("Overwrite notes?", f"Notes file already exists:\n{target.name}\nReplace it with clipboard content?"):
+            video = self._choose_notes_target(parsed.lecture_ids)
+            if not video:
+                return
+            title = video.get("title", video["id"])
+            target = artifact_target(NOTES_DIR, video, "md")
+            if target.exists() and not messagebox.askyesno("Overwrite notes?", f"Lecture: {title}\n\nNotes file already exists:\n{target.name}\nReplace it with clipboard content?"):
                 return
             write_text(target, notes + "\n")
             self.refresh_table()
+            if self.tree.exists(video["id"]):
+                self.tree.selection_set(video["id"])
+                self.tree.see(video["id"])
             self._log(f"Saved ChatGPT notes: {target.name}")
-            messagebox.showinfo("Notes saved", f"Notes saved successfully:\n{target}")
+            messagebox.showinfo("Notes saved", f"Notes saved successfully for:\n{title}\n\n{target}")
+        except IncompleteNotesError:
+            messagebox.showwarning("Notes look incomplete", "Copied notes ka Markdown block band nahi hua, isliye response adhoora ho sakta hai. Kuch save nahi hua. Poora response copy karke retry karo.")
+        except ArtifactConflictError:
+            raise
         except Exception as exc:
             messagebox.showerror("Could not save notes", str(exc))
 
+    @reports_file_conflicts
     def prepare_gemini(self) -> None:
         video = self.selected_video()
         if not video:
             return
-        notes_path = path_for(NOTES_DIR, video, "md")
-        if not notes_path.exists():
+        notes_path = find_artifact(NOTES_DIR, video, "md")
+        if not notes_path:
             messagebox.showwarning("Notes missing", "Pehle ChatGPT output ko clipboard se notes ke roop mein save karo.")
             return
         prompt = read_text(PROMPT2_FILE).strip()
-        notes = read_text(notes_path)
+        notes = remove_lecture_markers(read_text(notes_path))
         combined = (
             prompt + "\n\n" +
             "SOURCE NOTES BEGIN\n" + notes + "\nSOURCE NOTES END\n"
@@ -531,6 +732,7 @@ class StudyFlowApp:
         except Exception as exc:
             messagebox.showerror("Clipboard error", str(exc))
 
+    @reports_file_conflicts
     def capture_html(self) -> None:
         video = self.selected_video()
         if not video:
@@ -538,25 +740,28 @@ class StudyFlowApp:
         try:
             raw = clipboard_paste()
             html = extract_html_from_clipboard(raw)
-            target = path_for(HTML_DIR, video, "html")
+            target = artifact_target(HTML_DIR, video, "html")
             if target.exists() and not messagebox.askyesno("Overwrite HTML?", f"HTML file already exists:\n{target.name}\nReplace it?"):
                 return
             write_text(target, html)
             self.refresh_table()
             self._log(f"Saved Gemini HTML: {target.name}")
             messagebox.showinfo("HTML saved", f"HTML saved successfully:\n{target}\n\nAb Export PDF click karo.")
+        except ArtifactConflictError:
+            raise
         except Exception as exc:
             messagebox.showerror("Could not save HTML", str(exc))
 
+    @reports_file_conflicts
     def export_pdf_click(self) -> None:
         video = self.selected_video()
         if not video:
             return
-        html_path = path_for(HTML_DIR, video, "html")
-        if not html_path.exists():
+        html_path = find_artifact(HTML_DIR, video, "html")
+        if not html_path:
             messagebox.showwarning("HTML missing", "Pehle Gemini HTML output save karo.")
             return
-        pdf_path = path_for(PDF_DIR, video, "pdf")
+        pdf_path = artifact_target(PDF_DIR, video, "pdf")
         if pdf_path.exists() and not messagebox.askyesno("Overwrite PDF?", f"PDF already exists:\n{pdf_path.name}\nReplace it?"):
             return
         self.start_worker(self._export_pdf_worker, html_path, pdf_path, video.get("title", video["id"]))
