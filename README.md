@@ -82,7 +82,7 @@ Notes can end with a line such as `<!-- studyflow:Bn56WahG_t0 -->`, where the va
 - If there is no ID, StudyFlow asks you to confirm the selected lecture.
 - If the ID is not in the current playlist, or there are several different IDs, nothing is saved.
 
-An outer four-backtick `markdown` block is removed on import; code blocks inside the notes are kept. The bundled Prompt 1 does not ask ChatGPT for a lecture ID yet.
+An outer four-backtick `markdown` block is removed on import; code blocks inside the notes are kept. The bundled Prompt 1 asks ChatGPT for this format and fills in the ID of the selected lecture. It asks for simple English notes whatever the lecture's language is.
 
 ## Where files are saved
 
@@ -104,6 +104,7 @@ File names start with the YouTube video ID, for example `EH3vGeqeIAo_javascript-
 ```text
 studyflow.py             Main Tkinter application and workflow logic
 notes_import.py          Lecture ID and Markdown wrapper parsing
+notes_prompt.py          Fills Prompt 1 with the lecture details and transcript
 prompts/prompt1.txt      Notes-generation prompt for ChatGPT
 prompts/prompt2.txt      Handwritten-notebook HTML prompt for Gemini
 setup.bat                One-time Windows setup
@@ -118,7 +119,22 @@ docs/TUTORIAL.md         Tutorial video script and YouTube metadata
 
 ## Customizing the prompts
 
-Open `prompts/prompt1.txt` or `prompts/prompt2.txt` in any text editor and restart StudyFlow. Prompt 1 controls the style of the structured notes. Prompt 2 controls the handwritten notebook layout, colors, page size and PDF rules. Keep the HTML instructions intact if you want reliable PDF export.
+Open `prompts/prompt1.txt` or `prompts/prompt2.txt` in any text editor. Changes apply the next time you copy the prompt. Prompt 1 controls the style of the structured notes. Prompt 2 controls the handwritten notebook layout, colors, page size and PDF rules. Keep the HTML instructions intact if you want reliable PDF export.
+
+StudyFlow replaces these placeholders in Prompt 1:
+
+| Placeholder | Value |
+| --- | --- |
+| `{{video_id}}` | YouTube video ID of the selected lecture |
+| `{{video_title}}` | Lecture title |
+| `{{transcript}}` | Cached transcript |
+| `{{transcript_words}}` | Approximate transcript length in words |
+
+They are optional. Without `{{transcript}}`, StudyFlow adds the title, URL and transcript after your prompt, as earlier versions did. To let a custom prompt use automatic lecture matching, tell ChatGPT to end the notes with `<!-- studyflow:{{video_id}} -->`.
+
+### Keeping a customized prompt when updating
+
+StudyFlow never edits the prompt files, but an update can include a newer `prompt1.txt`. If you customized yours, copy it somewhere safe before updating and put it back afterwards. With Git, `git pull` stops instead of overwriting a file you changed; if you replace the folder from a ZIP, the backup is your only copy.
 
 ## Tutorial video
 
@@ -130,6 +146,7 @@ A complete shot-by-shot tutorial script, recording checklist, YouTube title/desc
 - [ ] Batch queue for processing every video in a playlist
 - [ ] Deterministic local PDF template to reduce HTML pagination issues
 - [ ] Import a single video URL without creating a playlist
+- [ ] Configurable notes language: English (current default), Hindi or Hinglish
 - [ ] Settings dialog for prompts and output folders
 - [ ] PyInstaller build and signed Windows release
 - [ ] Automated tests for HTML validation and PDF export

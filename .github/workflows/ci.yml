@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
 
       - name: Compile check
-        run: python -m compileall -q studyflow.py notes_import.py
+        run: python -m compileall -q studyflow.py notes_import.py notes_prompt.py
 
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
