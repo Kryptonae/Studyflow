@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+LIST_PREFIX_RE = re.compile(r"^(?: {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4})+(?=`{3}|~{3})")
 MARKER_RE = re.compile(r"^ {0,3}<!--\s*studyflow:(.*?)-->\s*$", re.IGNORECASE)
 
 
@@ -57,12 +58,19 @@ def _marker_lines(lines: list[str]) -> list[tuple[int, str]]:
     """Return (line index, ID) for standalone markers outside code fences."""
     markers = []
     fence: str | None = None
+    indent = 0  # Width of the list item prefix that contains the open fence.
     for index, line in enumerate(lines):
         if fence is not None:
-            if _closes(line, fence):
-                fence = None
-            continue
-        opening = _opening_fence(line)
+            if not line.strip():
+                continue
+            if not line[:indent].strip():
+                if _closes(line[indent:], fence):
+                    fence = None
+                continue
+            fence = None  # An outdented line ends the list item and its fence.
+        prefix = LIST_PREFIX_RE.match(line)
+        indent = prefix.end() if prefix else 0
+        opening = _opening_fence(line[indent:])
         if opening:
             fence = opening[0]
             continue

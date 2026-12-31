@@ -35,6 +35,18 @@ def test_marker_examples_in_code_are_ignored():
     assert remove_lecture_markers(text) == text
 
 
+@pytest.mark.parametrize("prefix", ["- ", "* ", "1. ", "10. ", "  - ", "- 1. "])
+def test_fence_on_list_item_line(prefix):
+    pad = " " * len(prefix)
+    example = f"{prefix}```html\n{pad}<!-- studyflow:AAAAAAAAAAA -->\n\n{pad}```"
+    assert parse_notes(f"{example}\n\n{MARKER}").lecture_ids == (ID,)
+    assert parse_notes(f"````markdown\n{example}\n{MARKER}\n````").lecture_ids == (ID,)
+
+
+def test_leaving_a_list_item_ends_its_fence():
+    assert parse_notes(f"- ```js\n  x\n\n{MARKER}").lecture_ids == (ID,)
+
+
 def test_conflicting_and_repeated_ids():
     assert parse_notes(f"a\n{MARKER}\n<!-- studyflow:EH3vGeqeIAo -->").lecture_ids == (ID, "EH3vGeqeIAo")
     assert parse_notes(f"a\n{MARKER}\n{MARKER}").lecture_ids == (ID,)
